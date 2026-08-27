@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>三步背诵打卡工具｜在线版</title>
+<style>
+*{box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto;margin:0;padding:0;}
+body{max-width:900px;margin:0 auto;padding:16px;background:#f7f9fc;color:#222;line-height:1.6;}
+h1{text-align:center;margin-bottom:20px;font-size:22px;}
+.card{background:#fff;border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 1px 4px #00000015;}
+textarea,input{width:100%;padding:10px;border:1px solid #ddd;border-radius:8px;font-size:15px;margin:6px 0;}
+textarea{min-height:80px;resize:vertical;}
+.btn-group{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0;}
+button{padding:9px 14px;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:14px;cursor:pointer;}
+button.secondary{background:#6b7280;}
+button.success{background:#10b981;}
+button.warning{background:#f59e0b;}
+.preview-box{padding:14px;background:#f3f4f6;border-radius:8px;margin:10px 0;font-size:16px;min-height:60px;}
+.blank{text-decoration:underline;color:#2563eb;padding:0 4px;}
+.rule{background:#eff6ff;padding:12px;border-radius:8px;font-size:14px;margin-bottom:16px;}
+.calendar-wrap{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px;}
+.cal-day{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;border-radius:6px;font-size:13px;border:1px solid #e5e7eb;}
+.cal-day.done{background:#10b981;color:white;border-color:#10b981;}
+.item-row{padding:10px;border-bottom:1px solid #eee;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;}
+.mode-title{font-weight:bold;margin:8px 0;color:#1e40af;}
+#toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#222;color:#fff;padding:10px 18px;border-radius:8px;opacity:0;transition:opacity 0.3s;pointer-events:none;}
+#toast.show{opacity:0.9;}
+</style>
+</head>
+<body>
+<h1>三步背诵打卡工具【在线网页版】</h1>
+
+<div class="rule card">
+<h3>📖 你的背诵流程</h3>
+1️⃣ 通读：完整查看原文<br>
+2️⃣ 挖空背诵：关键知识点隐藏，凭记忆回忆<br>
+3️⃣ 口诀背诵：只显示1‑2字口诀，默写完整内容<br>
+⚠️数据保存在当前浏览器本地，**跨设备需要导出/导入JSON备份同步**
+</div>
+
+<div class="card">
+<h3>➕ 添加知识点</h3>
+<label>完整知识点原文</label>
+<textarea id="fullText" placeholder="示例：隋朝大运河分为永济渠、通济渠、邗沟、江南河四段"></textarea>
+<label>挖空关键词（多个用英文逗号隔开）</label>
+<input id="keyWords" placeholder="示例：永济渠,通济渠,邗沟,江南河">
+<label>简短口诀（1‑2个字）</label>
+<input id="mnemonic" placeholder="示例：隋河">
+<div class="btn-group">
+<button onclick="addItem()" class="success">保存知识点</button>
+<button onclick="clearInput()" class="secondary">清空输入框</button>
+</div>
+</div>
+
+<div class="card">
+<h3>📚 背诵练习区</h3>
+<div class="btn-group">
+<button onclick="setMode(0)">模式1｜通读全文</button>
+<button onclick="setMode(1)">模式2｜关键词挖空</button>
+<button onclick="setMode(2)">模式3｜仅口诀提示</button>
+</div>
+<div class="mode-title" id="modeName">当前：通读模式</div>
+<div class="preview-box" id="showArea"></div>
+<div class="btn-group">
+<button onclick="prevItem()">上一条</button>
+<button onclick="nextItem()">下一条</button>
+<button onclick="toggleAnswer()">显示/隐藏答案</button>
+<button onclick="markMaster()">标记掌握</button>
+</div>
+<div style="margin-top:8px;">
+<span>条目：<span id="itemIndex">0</span> / <span id="itemTotal">0</span></span>
+</div>
+</div>
+
+<div class="card">
+<h3>📅 每日打卡</h3>
+<div class="btn-group">
+<button onclick="doCheckIn()" class="success">今日打卡</button>
+<button onclick="renderCalendar()">刷新打卡日历</button>
+</div>
+<div id="checkinTip"></div>
+<div class="calendar-wrap" id="calendarBox"></div>
+</div>
+
+<div class="card">
+<h3>🛠 数据管理（跨设备同步靠这里）</h3>
+<div class="btn-group">
+<button onclick="exportData()">导出备份JSON</button>
+<button onclick="importData()">导入备份JSON</button>
+<button onclick="clearAll()">⚠️清空全部数据</button>
+</div>
+<input type="file" id="fileInput" accept=".json" style="display:none">
+<p style="font-size:13px;color:#666;margin-top:8px;">
+同步流程：设备A导出json → 传到设备B → 设备B打开网页导入json
+</p>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const STORAGE_KEY = "memorize_data_v2";
+const CHECKIN_KEY = "memorize_checkin_v2";
+let data = [];
+let checkinDays = [];
+let currentIndex = 0;
+let currentMode = 0;
+let answerVisible = true;
+
+function toast(msg){
+    const t = document.getElementById('toast');
+    t.innerText = msg;
+    t.classList.add('show');
+    setTimeout(()=>t.classList.remove('show'),1800);
+}
+
+function loadData(){
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(raw) data = JSON.parse(raw);
+    const ck = localStorage.getItem(CHECKIN_KEY);
+    if(ck) checkinDays = JSON.parse(ck);
+    renderItemInfo();
+    renderCalendar();
+}
+function saveData(){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+function saveCheckin(){
+    localStorage.setItem(CHECKIN_KEY, JSON.stringify(checkinDays));
+}
+
+function clearInput(){
+    document.getElementById('fullText').value='';
+    document.getElementById('keyWords').value='';
+    document.getElementById('mnemonic').value='';
+}
+
+function addItem(){
+    const full = document.getElementById('fullText').value.trim();
+    const kw = document.getElementById('keyWords').value.trim();
+    const mn = document.getElementById('mnemonic').value.trim();
+    if(!full){toast("请填写完整知识点原文");return;}
+    data.push({
+        fullText: full,
+        keyWords: kw.split(',').map(x=>x.trim()).filter(x=>x),
+        mnemonic: mn,
+        mastered: false
+    });
+    saveData();
+    clearInput();
+    toast("知识点已保存");
+    renderItemInfo();
+    showCurrent();
+}
+
+function renderItemInfo(){
+    document.getElementById('itemTotal').innerText = data.length;
+    if(data.length===0){
+        document.getElementById('itemIndex').innerText = 0;
+        return;
+    }
+    document.getElementById('itemIndex').innerText = currentIndex+1;
+}
+
+function setMode(m){
+    currentMode = m;
+    const names = ["当前：模式1 通读全文","当前：模式2 关键词挖空背诵","当前：模式3 仅口诀提示背诵"];
+    document.getElementById('modeName').innerText = names[m];
+    answerVisible = true;
+    showCurrent();
+}
+
+function showCurrent(){
+    const box = document.getElementById('showArea');
+    if(data.length===0){
+        box.innerText="暂无知识点，请先添加";
+        return;
+    }
+    const item = data[currentIndex];
+    if(currentMode===0){
+        box.innerText = item.fullText;
+        answerVisible=true;
+    }else if(currentMode===1){
+        if(!answerVisible){
+            let html = item.fullText;
+            item.keyWords.forEach(k=>{
+                html = html.replaceAll(k,"____");
+            });
+            box.innerHTML = html;
+        }else{
+            box.innerText = item.fullText;
+        }
+    }else if(currentMode===2){
+        if(!answerVisible){
+            box.innerHTML = `<strong>口诀：${item.mnemonic||"(无口诀)"}</strong><br>完整内容已隐藏，请默写`;
+        }else{
+            box.innerText = item.fullText;
+        }
+    }
+}
+
+function toggleAnswer(){
+    answerVisible = !answerVisible;
+    showCurrent();
+}
+
+function prevItem(){
+    if(data.length===0)return;
+    currentIndex = (currentIndex -1 + data.length) % data.length;
+    answerVisible=true;
+    renderItemInfo();
+    showCurrent();
+}
+function nextItem(){
+    if(data.length===0)return;
+    currentIndex = (currentIndex +1) % data.length;
+    answerVisible=true;
+    renderItemInfo();
+    showCurrent();
+}
+
+function markMaster(){
+    if(data.length===0)return;
+    data[currentIndex].mastered = true;
+    saveData();
+    toast("标记为已掌握");
+}
+
+function getTodayStr(){
+    const d=new Date();
+    const y=d.getFullYear();
+    const m=String(d.getMonth()+1).padStart(2,'0');
+    const day=String(d.getDate()).padStart(2,'0');
+    return `${y}-${m}-${day}`;
+}
+
+function doCheckIn(){
+    const today = getTodayStr();
+    if(!checkinDays.includes(today)){
+        checkinDays.push(today);
+        saveCheckin();
+        toast("✅今日打卡成功");
+    }else{
+        toast("今天已经打过卡了");
+    }
+    renderCalendar();
+}
+
+function renderCalendar(){
+    const box = document.getElementById('calendarBox');
+    box.innerHTML="";
+    const now=new Date();
+    for(let i=41;i>=0;i--){
+        const t=new Date(now.getTime() - i*24*3600*1000);
+        const ds = `${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`;
+        const div = document.createElement('div');
+        div.className="cal-day";
+        if(checkinDays.includes(ds)) div.classList.add('done');
+        div.innerText = t.getDate();
+        box.appendChild(div);
+    }
+    const today = getTodayStr();
+    document.getElementById('checkinTip').innerText = `今日：${today} | 累计打卡天数：${checkinDays.length}`;
+}
+
+function exportData(){
+    const blob = new Blob([JSON.stringify({data,checkinDays},null,2)],{type:'application/json'});
+    const a = document.createElement('a');
+    a.href=URL.createObjectURL(blob);
+    a.download="背诵工具备份.json";
+    a.click();
+}
+function importData(){
+    document.getElementById('fileInput').click();
+}
+document.getElementById('fileInput').onchange=function(e){
+    const f = e.target.files[0];
+    if(!f)return;
+    const reader = new FileReader();
+    reader.onload=function(ev){
+        try{
+            const obj = JSON.parse(ev.target.result);
+            data = obj.data||[];
+            checkinDays = obj.checkinDays||[];
+            saveData();
+            saveCheckin();
+            renderItemInfo();
+            renderCalendar();
+            toast("导入成功");
+        }catch(err){
+            toast("文件解析失败");
+        }
+    };
+    reader.readAsText(f);
+}
+
+function clearAll(){
+    if(confirm("确定清空所有知识点和打卡记录？建议先导出备份！")){
+        data=[];checkinDays=[];currentIndex=0;
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(CHECKIN_KEY);
+        renderItemInfo();
+        renderCalendar();
+        showCurrent();
+        toast("全部已清空");
+    }
+}
+
+window.onload=function(){
+    loadData();
+    showCurrent();
+}
+</script>
+</body>
+</html>
